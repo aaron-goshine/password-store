@@ -5,11 +5,11 @@ clip() {
 	local sleep_argv0="password store sleep for user $(id -u)"
 	pkill -f "^$sleep_argv0" 2>/dev/null && sleep 0.5
 	local before="$(pbpaste | $BASE64)"
-	echo -n "$1" | pbcopy
+	printf '%s' "$1" | pbcopy
 	(
 		( exec -a "$sleep_argv0" sleep "$CLIP_TIME" )
 		local now="$(pbpaste | $BASE64)"
-		[[ $now != $(echo -n "$1" | $BASE64) ]] && before="$now"
+		[[ $now != $(printf '%s' "$1" | $BASE64) ]] && before="$now"
 		echo "$before" | $BASE64 -d | pbcopy
 	) >/dev/null 2>&1 & disown
 	echo "Copied $2 to clipboard. Will clear in $CLIP_TIME seconds."
@@ -33,9 +33,9 @@ tmpdir() {
 
 qrcode() {
 	if type imgcat >/dev/null 2>&1; then
-		echo -n "$1" | qrencode --size 10 -o - | imgcat
+		printf '%s' "$1" | qrencode --size 10 -o - | imgcat
 	else
-		echo -n "$1" | qrencode -t utf8
+		printf '%s' "$1" | qrencode -t utf8
 	fi
 }
 

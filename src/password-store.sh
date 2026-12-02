@@ -8,7 +8,7 @@ set -o pipefail
 
 GPG_OPTS=( $PASSWORD_STORE_GPG_OPTS "--quiet" "--yes" "--compress-algo=none" "--no-encrypt-to" )
 GPG="gpg"
-export GPG_TTY="${GPG_TTY:-$(tty 2>/dev/null)}"
+export GPG_TTY="${GPG_TTY:-$([[ -t 0 ]] && tty 2>/dev/null)}"
 command -v gpg2 &>/dev/null && GPG="gpg2"
 [[ -n $GPG_AGENT_INFO || $GPG == "gpg2" ]] && GPG_OPTS+=( "--batch" "--use-agent" )
 
@@ -99,7 +99,7 @@ set_gpg_recipients() {
 
 	verify_file "$current"
 
-	while read -r gpg_id; do
+	while read -r gpg_id || [[ -n $gpg_id ]]; do
 		gpg_id="${gpg_id%%#*}" # strip comment
 		[[ -n $gpg_id ]] || continue
 		GPG_RECIPIENT_ARGS+=( "-r" "$gpg_id" )
@@ -158,7 +158,7 @@ clip() {
 	if [[ -n $WAYLAND_DISPLAY ]] && command -v wl-copy &> /dev/null; then
 		local primary=""
 		[[ $X_SELECTION == primary ]] && primary="--primary"
-		echo -n "$1" | timeout --preserve-status "$CLIP_TIME" wl-copy $primary --type text/plain --sensitive --foreground 2>/dev/null & disown
+		printf '%s' "$1" | timeout --preserve-status "$CLIP_TIME" wl-copy $primary --type text/plain --sensitive --foreground 2>/dev/null & disown
 	elif [[ -n $DISPLAY ]] && command -v xclip &> /dev/null; then
 		local copy_cmd=( xclip -selection "$X_SELECTION" )
 		local paste_cmd=( xclip -o -selection "$X_SELECTION" )
@@ -169,11 +169,11 @@ clip() {
 		# trailing new lines.
 		pkill -f "^$sleep_argv0" 2>/dev/null && sleep 0.5
 		local before="$(xclip -o -selection "$X_SELECTION" 2>/dev/null | $BASE64)"
-		echo -n "$1" | xclip -selection "$X_SELECTION" || die "Error: Could not copy data to the clipboard"
+		printf '%s' "$1" | xclip -selection "$X_SELECTION" || die "Error: Could not copy data to the clipboard"
 		(
 			( exec -a "$sleep_argv0" bash <<<"trap 'kill %1' TERM; sleep '$CLIP_TIME' & wait" )
 			local now="$(xclip -o -selection "$X_SELECTION" | $BASE64)"
-			[[ $now != $(echo -n "$1" | $BASE64) ]] && before="$now"
+			[[ $now != $(printf '%s' "$1" | $BASE64) ]] && before="$now"
 			echo "$before" | $BASE64 -d | xclip -selection "$X_SELECTION"
 		) >/dev/null 2>&1 & disown
 	else
@@ -185,22 +185,22 @@ clip() {
 qrcode() {
 	if [[ -n $WAYLAND_DISPLAY ]]; then
 		if type imv >/dev/null 2>&1; then
-			echo -n "$1" | qrencode --size 10 -o - | imv -w "pass: $2" -W 200 -H 200 -
+			printf '%s' "$1" | qrencode --size 10 -o - | imv -w "pass: $2" -W 200 -H 200 -
 			return
 		fi
 	elif [[ -n $DISPLAY ]]; then
 		if type feh >/dev/null 2>&1; then
-			echo -n "$1" | qrencode --size 10 -o - | feh -x --title "pass: $2" -g +200+200 -
+			printf '%s' "$1" | qrencode --size 10 -o - | feh -x --title "pass: $2" -g +200+200 -
 			return
 		elif type gm >/dev/null 2>&1; then
-			echo -n "$1" | qrencode --size 10 -o - | gm display -title "pass: $2" -geometry +200+200 -
+			printf '%s' "$1" | qrencode --size 10 -o - | gm display -title "pass: $2" -geometry +200+200 -
 			return
 		elif type display >/dev/null 2>&1; then
-			echo -n "$1" | qrencode --size 10 -o - | display -title "pass: $2" -geometry +200+200 -
+			printf '%s' "$1" | qrencode --size 10 -o - | display -title "pass: $2" -geometry +200+200 -
 			return
 		fi
 	fi
-	echo -n "$1" | qrencode -t utf8
+	printf '%s' "$1" | qrencode -t utf8
 }
 
 tmpdir() {
@@ -453,12 +453,12 @@ cmd_insert() {
 	elif [[ $noecho -eq 1 ]]; then
 		local password password_again
 		while true; do
-			read -r -p "Enter password for $path: " -s password || exit 1
+			IFS= read -r -p "Enter password for $path: " -s password || exit 1
 			echo
-			read -r -p "Retype password for $path: " -s password_again || exit 1
+			IFS= read -r -p "Retype password for $path: " -s password_again || exit 1
 			echo
 			if [[ $password == "$password_again" ]]; then
-				echo "$password" | $GPG -e "${GPG_RECIPIENT_ARGS[@]}" -o "$passfile" "${GPG_OPTS[@]}" || die "Password encryption aborted."
+				printf '%s\n' "$password" | $GPG -e "${GPG_RECIPIENT_ARGS[@]}" -o "$passfile" "${GPG_OPTS[@]}" || die "Password encryption aborted."
 				break
 			else
 				die "Error: the entered passwords do not match."
@@ -466,8 +466,8 @@ cmd_insert() {
 		done
 	else
 		local password
-		read -r -p "Enter password for $path: " -e password
-		echo "$password" | $GPG -e "${GPG_RECIPIENT_ARGS[@]}" -o "$passfile" "${GPG_OPTS[@]}" || die "Password encryption aborted."
+		IFS= read -r -p "Enter password for $path: " -e password
+		printf '%s\n' "$password" | $GPG -e "${GPG_RECIPIENT_ARGS[@]}" -o "$passfile" "${GPG_OPTS[@]}" || die "Password encryption aborted."
 	fi
 	git_add_file "$passfile" "Add given password for $path to store."
 }
@@ -529,10 +529,10 @@ cmd_generate() {
 	read -r -n $length pass < <(LC_ALL=C tr -dc "$characters" < /dev/urandom)
 	[[ ${#pass} -eq $length ]] || die "Could not generate password from /dev/urandom."
 	if [[ $inplace -eq 0 ]]; then
-		echo "$pass" | $GPG -e "${GPG_RECIPIENT_ARGS[@]}" -o "$passfile" "${GPG_OPTS[@]}" || die "Password encryption aborted."
+		printf '%s\n' "$pass" | $GPG -e "${GPG_RECIPIENT_ARGS[@]}" -o "$passfile" "${GPG_OPTS[@]}" || die "Password encryption aborted."
 	else
 		local passfile_temp="${passfile}.tmp.${RANDOM}.${RANDOM}.${RANDOM}.${RANDOM}.--"
-		if { echo "$pass"; $GPG -d "${GPG_OPTS[@]}" "$passfile" | tail -n +2; } | $GPG -e "${GPG_RECIPIENT_ARGS[@]}" -o "$passfile_temp" "${GPG_OPTS[@]}"; then
+		if { printf '%s\n' "$pass"; $GPG -d "${GPG_OPTS[@]}" "$passfile" | tail -n +2; } | $GPG -e "${GPG_RECIPIENT_ARGS[@]}" -o "$passfile_temp" "${GPG_OPTS[@]}"; then
 			mv "$passfile_temp" "$passfile"
 		else
 			rm -f "$passfile_temp"
@@ -581,7 +581,8 @@ cmd_delete() {
 		set_git "$passfile"
 		git_commit "Remove $path from store."
 	fi
-	rmdir -p "${passfile%/*}" 2>/dev/null
+	local parent="${passfile%/}"
+	rmdir -p "${parent%/*}" 2>/dev/null
 }
 
 cmd_copy_move() {
@@ -605,7 +606,6 @@ cmd_copy_move() {
 		old_dir="${old_path%/*}"
 		old_path="${old_path}.gpg"
 	fi
-	echo "$old_path"
 	[[ -e $old_path ]] || die "Error: $1 is not in the password store."
 
 	mkdir -p -v "${new_path%/*}"
